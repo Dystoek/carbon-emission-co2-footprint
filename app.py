@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import PolynomialFeatures
@@ -189,19 +190,124 @@ def build_3d_figure(df: pd.DataFrame, x_col: str):
         symbol="Series",
         hover_data={"Value": True, x_col: True, "Series": True},
         title="3D benchmark view",
-        opacity=0.8,
+        opacity=0.85,
     )
-    fig.update_traces(marker=dict(size=5))
+    fig.update_traces(marker=dict(size=6, line=dict(width=1, color="#ffffff")))
     fig.update_layout(
         scene=dict(
             xaxis_title=x_col,
             yaxis_title="Series",
             zaxis_title="Value",
-            bgcolor="#0c2f0c",
+            xaxis=dict(backgroundcolor="black", gridcolor="#444", zerolinecolor="#666", color="#ddd"),
+            yaxis=dict(backgroundcolor="black", gridcolor="#444", zerolinecolor="#666", color="#ddd"),
+            zaxis=dict(backgroundcolor="black", gridcolor="#444", zerolinecolor="#666", color="#ddd"),
+            bgcolor="black",
+            camera=dict(eye=dict(x=1.6, y=1.4, z=0.9)),
         ),
-        paper_bgcolor="#0f2c0f",
-        plot_bgcolor="#0f2c0f",
-        legend=dict(bgcolor="#143214", bordercolor="#235623", borderwidth=1),
+        paper_bgcolor="black",
+        plot_bgcolor="black",
+        font=dict(color="#eeeeee", family="Arial"),
+        legend=dict(bgcolor="rgba(0,0,0,0.4)", bordercolor="#555", borderwidth=1),
+    )
+    return fig
+
+def build_3d_line_figure(df: pd.DataFrame, x_col: str):
+    numeric_cols = get_numeric_columns(df, exclude=[x_col])
+    if not numeric_cols:
+        return None
+    fig = go.Figure()
+    for series in numeric_cols:
+        fig.add_trace(
+            go.Scatter3d(
+                x=df[x_col],
+                y=[series] * len(df),
+                z=df[series],
+                name=series,
+                mode="lines+markers",
+                marker=dict(size=4, color="white", opacity=0.8),
+                line=dict(width=3),
+                hovertemplate=f"%{{x}}<br>{series}: %{{z:.3f}}<extra></extra>",
+            )
+        )
+    fig.update_layout(
+        scene=dict(
+            xaxis_title=x_col,
+            yaxis_title="Series",
+            zaxis_title="Value",
+            xaxis=dict(backgroundcolor="black", gridcolor="#444", zerolinecolor="#666", color="#ddd"),
+            yaxis=dict(backgroundcolor="black", gridcolor="#444", zerolinecolor="#666", color="#ddd"),
+            zaxis=dict(backgroundcolor="black", gridcolor="#444", zerolinecolor="#666", color="#ddd"),
+            bgcolor="black",
+            camera=dict(eye=dict(x=1.4, y=1.3, z=0.8)),
+        ),
+        paper_bgcolor="black",
+        plot_bgcolor="black",
+        font=dict(color="#e8e8e8", family="Arial"),
+        legend=dict(bgcolor="rgba(0,0,0,0.4)", bordercolor="#555", borderwidth=1),
+        margin=dict(l=0, r=0, t=40, b=0),
+    )
+    return fig
+
+
+def build_3d_surface_figure(df: pd.DataFrame, x_col: str):
+    numeric_cols = get_numeric_columns(df, exclude=[x_col])
+    if len(numeric_cols) < 2:
+        return None
+    long = df.melt(id_vars=[x_col], value_vars=numeric_cols, var_name="Series", value_name="Value")
+    long = long.dropna(subset=["Value"]).reset_index(drop=True)
+    if long.empty:
+        return None
+
+    x_values = sorted(long[x_col].unique())
+    series_labels = list(long["Series"].unique())
+    y_positions = np.arange(len(series_labels))
+    z = np.full((len(series_labels), len(x_values)), np.nan)
+    value_map = long.set_index([x_col, "Series"])["Value"]
+
+    for ix, x_val in enumerate(x_values):
+        for iy, series in enumerate(series_labels):
+            z[iy, ix] = value_map.get((x_val, series), np.nan)
+
+    if np.all(np.isnan(z)):
+        return None
+
+    surface_labels = np.array([series_labels])
+    custom_data = np.repeat(surface_labels, len(x_values), axis=0)
+    fig = go.Figure(
+        data=go.Surface(
+            x=x_values,
+            y=y_positions,
+            z=z,
+            customdata=custom_data,
+            colorscale="Viridis",
+            opacity=0.9,
+            showscale=False,
+            hovertemplate="Year: %{x}<br>Series: %{customdata}<br>Value: %{z:.2f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        scene=dict(
+            xaxis_title=x_col,
+            yaxis_title="Series",
+            zaxis_title="Value",
+            xaxis=dict(backgroundcolor="black", gridcolor="#444", zerolinecolor="#666", color="#ddd"),
+            yaxis=dict(
+                backgroundcolor="black",
+                gridcolor="#444",
+                zerolinecolor="#666",
+                tickmode="array",
+                tickvals=y_positions,
+                ticktext=series_labels,
+                color="#ddd",
+            ),
+            zaxis=dict(backgroundcolor="black", gridcolor="#444", zerolinecolor="#666", color="#ddd"),
+            bgcolor="black",
+            camera=dict(eye=dict(x=1.7, y=1.2, z=0.8)),
+        ),
+        paper_bgcolor="black",
+        plot_bgcolor="black",
+        font=dict(color="#e8e8e8", family="Arial"),
+        margin=dict(l=0, r=0, t=40, b=0),
     )
     return fig
 
@@ -337,84 +443,110 @@ chart_title = st.sidebar.text_input("Panel title", "Climate & energy benchmark c
 
 st.markdown(f"## Dataset: {selected_file}")
 
-with st.expander("Dataset preview and structure", expanded=True):
-    st.write(f"Loaded rows: {raw_df.shape[0]}, columns: {raw_df.shape[1]}")
-    if show_raw:
-        st.dataframe(raw_df.head(10))
-    display_stats(raw_df)
+visualisation_tab, analysis_tab = st.tabs(["Visualisations", "Analytics"])
 
-if year_column is not None:
+with visualisation_tab:
+    st.markdown("### Professional 3D Visualisations")
     if year_column not in raw_df.columns:
         st.warning("The selected year column is not available in the cleaned table.")
 
-    if selected_metrics:
+    if selected_metrics and year_column in raw_df.columns:
         plot_df = raw_df[[year_column] + selected_metrics].copy()
         plot_df = plot_df.dropna(subset=[year_column])
-        fig = build_3d_figure(plot_df, year_column)
-        if fig is not None:
-            st.plotly_chart(fig, width="stretch")
+        fig1 = build_3d_figure(plot_df, year_column)
+        fig2 = build_3d_line_figure(plot_df, year_column)
+        fig3 = build_3d_surface_figure(plot_df, year_column)
+
+        st.markdown("#### 3D benchmark scatter")
+        if fig1 is not None:
+            st.plotly_chart(fig1, use_container_width=True)
         else:
-            st.warning("Unable to build the 3D view from the selected columns.")
+            st.warning("Unable to build the 3D scatter visualization.")
+
+        st.markdown("#### 3D trend lines")
+        if fig2 is not None:
+            st.plotly_chart(fig2, use_container_width=True)
+        else:
+            st.warning("Unable to build the 3D line visualization.")
+
+        st.markdown("#### 3D surface topology")
+        if fig3 is not None:
+            st.plotly_chart(fig3, use_container_width=True)
+        else:
+            st.info("Surface topology is not available for this dataset.")
     else:
-        st.info("Pick numeric series on the sidebar to create the 3D visual.")
+        st.info("Pick numeric series on the sidebar to create high-level professional visualisations.")
 
-if forecast_target and year_column is not None:
-    prediction_result = build_forecast(raw_df, year_column, forecast_target, forecast_horizon, forecast_model, forecast_degree)
-    if prediction_result is not None:
-        history_df, forecast_df, combined_df = prediction_result
-        st.markdown("## Machine learning forecast")
-        st.markdown(
-            f"Forecasting **{forecast_target}** for the next **{forecast_horizon}** years using **{forecast_model}**."
-        )
-        fig_forecast = px.line(
-            combined_df,
-            x=year_column,
-            y=forecast_target,
-            color="Type",
-            line_dash="Type",
-            markers=True,
-            title=f"Forecast for {forecast_target}",
-            labels={forecast_target: forecast_target, year_column: year_column},
-        )
-        fig_forecast.update_layout(paper_bgcolor="#0f2c0f", plot_bgcolor="#0f2c0f", font_color="#e9f5ea")
-        st.plotly_chart(fig_forecast, width="stretch")
-        st.markdown("### Forecast results")
-        st.dataframe(forecast_df.head(forecast_horizon))
-    else:
-        st.warning("Not enough valid historical data to train the prediction model.")
-elif forecast_target and year_column is None:
-    st.warning("A valid year column is required for prediction.")
+with analysis_tab:
+    st.markdown("### Data preview & analytics")
+    with st.expander("Dataset preview and structure", expanded=True):
+        st.write(f"Loaded rows: {raw_df.shape[0]}, columns: {raw_df.shape[1]}")
+        if show_raw:
+            st.dataframe(raw_df.head(10))
+        display_stats(raw_df)
 
-if custom_formula and formula_cols and year_column is not None:
-    benchmark_df = build_benchmark_table(raw_df, formula_cols, weights, year_column)
-    if not benchmark_df.empty:
-        st.markdown("## Custom formula benchmark")
-        formula_terms = " + ".join([f"{w}×{c}" for c, w in zip(formula_cols, weights)])
-        st.markdown(f"**Formula:** {formula_terms}")
-        fig2 = px.line(
-            benchmark_df,
-            x=year_column,
-            y="Benchmark_Score",
-            markers=True,
-            title="Benchmark score over time",
-        )
-        fig2.update_layout(paper_bgcolor="#0f2c0f", plot_bgcolor="#0f2c0f", font_color="#e9f5ea")
-        st.plotly_chart(fig2, width="stretch")
+    if forecast_target and year_column is not None:
+        prediction_result = build_forecast(raw_df, year_column, forecast_target, forecast_horizon, forecast_model, forecast_degree)
+        if prediction_result is not None:
+            history_df, forecast_df, combined_df = prediction_result
+            st.markdown("## Machine learning forecast")
+            st.markdown(
+                f"Forecasting **{forecast_target}** for the next **{forecast_horizon}** years using **{forecast_model}**."
+            )
+            fig_forecast = px.line(
+                combined_df,
+                x=year_column,
+                y=forecast_target,
+                color="Type",
+                line_dash="Type",
+                markers=True,
+                title=f"Forecast for {forecast_target}",
+                labels={forecast_target: forecast_target, year_column: year_column},
+            )
+            fig_forecast.update_layout(
+                paper_bgcolor="#0f2c0f",
+                plot_bgcolor="#0f2c0f",
+                font_color="#e9f5ea",
+                legend=dict(bgcolor="rgba(255,255,255,0.06)", bordercolor="#444", borderwidth=1),
+            )
+            st.plotly_chart(fig_forecast, use_container_width=True)
+            st.markdown("### Forecast results")
+            st.dataframe(forecast_df.head(forecast_horizon))
+        else:
+            st.warning("Not enough valid historical data to train the prediction model.")
+    elif forecast_target and year_column is None:
+        st.warning("A valid year column is required for prediction.")
 
-        if len(formula_cols) >= 2:
-            fig3 = px.bar(
+    if custom_formula and formula_cols and year_column is not None:
+        benchmark_df = build_benchmark_table(raw_df, formula_cols, weights, year_column)
+        if not benchmark_df.empty:
+            st.markdown("## Custom formula benchmark")
+            formula_terms = " + ".join([f"{w}×{c}" for c, w in zip(formula_cols, weights)])
+            st.markdown(f"**Formula:** {formula_terms}")
+            fig2 = px.line(
                 benchmark_df,
                 x=year_column,
                 y="Benchmark_Score",
-                title="Benchmark score by year",
-                labels={"Benchmark_Score": "Benchmark Score"},
+                markers=True,
+                title="Benchmark score over time",
             )
-            fig3.update_layout(paper_bgcolor="#0f2c0f", plot_bgcolor="#0f2c0f", font_color="#e9f5ea")
-            st.plotly_chart(fig3, width="stretch")
+            fig2.update_layout(paper_bgcolor="#0f2c0f", plot_bgcolor="#0f2c0f", font_color="#e9f5ea")
+            st.plotly_chart(fig2, use_container_width=True)
 
-        st.dataframe(benchmark_df.head(10))
-    else:
-        st.warning("Select at least one numeric field to compute a custom benchmark formula.")
+            if len(formula_cols) >= 2:
+                fig3 = px.bar(
+                    benchmark_df,
+                    x=year_column,
+                    y="Benchmark_Score",
+                    title="Benchmark score by year",
+                    labels={"Benchmark_Score": "Benchmark Score"},
+                )
+                fig3.update_layout(paper_bgcolor="#0f2c0f", plot_bgcolor="#0f2c0f", font_color="#e9f5ea")
+                st.plotly_chart(fig3, use_container_width=True)
+
+            st.dataframe(benchmark_df.head(10))
+        else:
+            st.warning("Select at least one numeric field to compute a custom benchmark formula.")
 
 st.markdown("---")
 st.markdown(
